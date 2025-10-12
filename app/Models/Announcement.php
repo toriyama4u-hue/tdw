@@ -1,0 +1,43 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
+
+class Announcement extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'title',
+        'message',
+        'severity',
+        'published_at',
+        'expires_at',
+    ];
+
+    protected $casts = [
+        'published_at' => 'datetime',
+        'expires_at' => 'datetime',
+    ];
+
+    /**
+     * Scope: only announcements that are currently published and not expired.
+     */
+    public function scopePublished(Builder $query): Builder
+    {
+        $now = now();
+
+        return $query
+            ->where(function (Builder $q) use ($now) {
+                $q->whereNull('published_at')
+                  ->orWhere('published_at', '<=', $now);
+            })
+            ->where(function (Builder $q) use ($now) {
+                $q->whereNull('expires_at')
+                  ->orWhere('expires_at', '>=', $now);
+            });
+    }
+}

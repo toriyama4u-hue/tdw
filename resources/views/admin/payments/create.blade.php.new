@@ -1,0 +1,340 @@
+@extends('layouts.admin')
+
+@section('content')
+<div class="container">
+    <div class="card mb-4">
+        <div class="card-header">
+            <h2 class="card-title">Process Payment - {{ $consumer->name }}</h2>
+        </div>
+        <div class="card-body">
+            <div class="row">
+                <div class="col-md-3">
+                    <label class="form-label">Account Number</label>
+                    <div>{{ $consumer->account_number }}</div>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">Tag Number</label>
+                    <div>{{ $consumer->current_tag_number }}</div>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">Address</label>
+                    <div>{{ $consumer->address }}</div>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">Current Arrears</label>
+                    <div class="text-danger">₱{{ number_format($currentArrears, 2) }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="paymentData" style="display:none;"
+        data-current-arrears="{{ $currentArrears }}"
+        data-penalty-rate="{{ data_get($billing, "penalties.{$consumer->type}", data_get($billing, 'penalties.residential', 0)) }}">
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-header">
+            <h3 class="card-title">Billing History</h3>
+        </div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-bordered">
+                    <thead>
+                        <tr>
+                            <th>
+                                <input type="checkbox" id="selectAll" class="form-check-input">
+                                Select
+                            </th>
+                            <th>Billing Month</th>
+                            <th class="text-end">Bill Amount</th>
+                            <th class="text-end">Arrears</th>
+                            <th class="text-end">Total Due</th>
+                            <th class="text-end">Amount After Due Date</th>
+                            <th>Status</th>
+                            <th>Due Date</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($unpaidBills as $bill)
+                            @php
+                                $billAmount = (float) $bill->amount;
+                                $billArrears = (float) ($bill->arrears ?? 0);
+                                $totalDue = $billAmount + $billArrears;
+                                $isOverdue = now()->isAfter($bill->due_date);
+                                $penaltyRate = $isOverdue ? (float) data_get($billing, "penalties.{$consumer->type}", data_get($billing, 'penalties.residential', 0)) : 0;
+                                $penalty = $billAmount * $penaltyRate;
+                                $amountAfterDue = $totalDue + $penalty;
+                            @endphp
+                            <tr>
+                                <td>
+                                    <input type="checkbox" class="bill-checkbox form-check-input" name="selected_bills[]" value="{{ $bill->id }}">
+                                </td>
+                                <td>{{ $bill->billing_month->format('F Y') }}</td>
+                                <td class="text-end">₱{{ number_format($billAmount, 2) }}</td>
+                                <td class="text-end text-danger">₱{{ number_format($billArrears, 2) }}</td>
+                                <td class="text-end">₱{{ number_format($totalDue, 2) }}</td>
+                                <td class="text-end{{ $isOverdue ? ' text-danger' : '' }}">
+                                    ₱{{ number_format($amountAfterDue, 2) }}
+                                    @if($isOverdue)
+                                        <br><small class="text-danger">(includes ₱{{ number_format($penalty, 2) }} penalty)</small>
+                                    @endif
+                                </td>
+                                <td>
+                                    <span class="badge bg-{{ $bill->status === 'unpaid' ? 'danger' : 'warning' }}">
+                                        {{ ucfirst($bill->status) }}
+                                    </span>
+                                </td>
+                                <td>{{ $bill->due_date->format('M d, Y') }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-header">
+            <h3 class="card-title">Payment Options</h3>
+        </div>
+        <div class="card-body">
+            <form id="paymentForm" method="POST" action="{{ route('admin.payments.store') }}">
+                @csrf
+                <input type="hidden" name="consumer_id" value="{{ $consumer->id }}">
+                
+                <div class="row mb-4">
+                    <div class="col-md-6">
+                        <div class="form-group">
+                            <label class="form-label">Payment Type</label>
+                            <div class="form-check mb-2">
+                                <input type="radio" id="fullPayment" name="payment_type" value="full" class="form-check-input" checked>
+                                <label class="form-check-label" for="fullPayment">Full Payment</label>
+                            </div>
+                            <div class="form-check">
+                                <input type="radio" id="partialPayment" name="payment_type" value="partial" class="form-check-input">
+                                <label class="form-check-label" for="partialPayment">Partial Payment</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <div class="form-group mb-3">
+                            <label class="form-label" for="payment_date">Payment Date</label>
+                            <input type="date" name="payment_date" id="payment_date" value="{{ date('Y-m-d') }}" required class="form-control">
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="payment_method">Payment Method</label>
+                            <select name="payment_method" id="payment_method" required class="form-select">
+                                <option value="">Select Payment Method</option>
+                                <option value="cash">Cash</option>
+                                <option value="check">Check</option>
+                                <option value="gcash">GCash</option>
+                                <option value="paymaya">PayMaya</option>
+                                <option value="bank_transfer">Bank Transfer</option>
+                                <option value="other">Other</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="partialAmountDiv" style="display:none;" class="mb-4">
+                    <label class="form-label" for="payment_amount">Payment Amount</label>
+                    <input type="number" name="payment_amount" id="payment_amount" step="0.01" min="0.01" class="form-control" style="max-width:300px;" placeholder="Enter amount">
+                </div>
+
+                <div class="card bg-light mb-4">
+                    <div class="card-body">
+                        <div class="row mb-4">
+                            <div class="col-md-3">
+                                <small class="text-muted text-uppercase d-block mb-2">Selected Months</small>
+                                <div id="selectedMonths" class="fw-bold">None</div>
+                            </div>
+                            <div class="col-md-3">
+                                <small class="text-muted text-uppercase d-block mb-2">Total Amount Selected</small>
+                                <div id="totalSelected" class="fw-bold text-primary">₱0.00</div>
+                            </div>
+                            <div class="col-md-3">
+                                <small class="text-muted text-uppercase d-block mb-2">Arrears Carried Over</small>
+                                <div id="arrearsCarried" class="fw-bold text-danger">₱0.00</div>
+                            </div>
+                            <div class="col-md-3">
+                                <small class="text-muted text-uppercase d-block mb-2">Penalty</small>
+                                <div id="penaltyAmount" class="fw-bold text-danger">₱0.00</div>
+                            </div>
+                        </div>
+
+                        <div class="bg-success p-3 text-center rounded">
+                            <small class="text-white mb-2 d-block">Final Payment Amount</small>
+                            <div id="finalAmount" class="h2 mb-0 text-white">₱0.00</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex gap-2">
+                    <button type="submit" id="processPaymentBtn" class="btn btn-success" disabled>
+                        Process Payment
+                    </button>
+                    <a href="{{ route('admin.payments.select_consumer') }}" class="btn btn-secondary">Cancel</a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Processing Modal -->
+<div id="processingModal" class="modal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);align-items:center;justify-content:center;">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-body text-center p-4">
+                <div class="spinner-border text-primary mb-3" role="status">
+                    <span class="visually-hidden">Loading...</span>
+                </div>
+                <h5 class="mb-2">Processing payment...</h5>
+                <p class="text-muted mb-0">Please wait while we process the payment. This may take a few seconds.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const paymentForm = document.getElementById('paymentForm');
+    const processingModal = document.getElementById('processingModal');
+    const processBtn = document.getElementById('processPaymentBtn');
+    const selectAll = document.getElementById('selectAll');
+    const billCheckboxes = document.querySelectorAll('.bill-checkbox');
+    const partialAmountDiv = document.getElementById('partialAmountDiv');
+    const paymentAmountInput = document.getElementById('payment_amount');
+    const paymentDateInput = document.getElementById('payment_date');
+    
+    // Select all functionality
+    selectAll?.addEventListener('change', function() {
+        billCheckboxes.forEach(cb => cb.checked = this.checked);
+        updateSummary();
+    });
+
+    // Individual bill selection
+    billCheckboxes.forEach(cb => {
+        cb.addEventListener('change', function() {
+            selectAll.checked = Array.from(billCheckboxes).every(c => c.checked);
+            updateSummary();
+        });
+    });
+
+    // Payment type toggle
+    document.querySelectorAll('input[name="payment_type"]').forEach(radio => {
+        radio.addEventListener('change', function() {
+            partialAmountDiv.style.display = this.value === 'partial' ? 'block' : 'none';
+            paymentAmountInput.required = this.value === 'partial';
+            if (this.value === 'full') paymentAmountInput.value = '';
+            updateSummary();
+        });
+    });
+
+    // Payment date and amount changes
+    paymentDateInput?.addEventListener('change', updateSummary);
+    paymentAmountInput?.addEventListener('input', updateSummary);
+
+    function updateSummary() {
+        const selectedBills = Array.from(document.querySelectorAll('.bill-checkbox:checked')).map(cb => {
+            const row = cb.closest('tr');
+            return {
+                month: row.cells[1].textContent.trim(),
+                amount: parseFloat(row.cells[2].textContent.replace(/[₱,]/g, '')),
+                arrears: parseFloat(row.cells[3].textContent.replace(/[₱,]/g, '')),
+                totalDue: parseFloat(row.cells[4].textContent.replace(/[₱,]/g, '')),
+                amountAfterDue: parseFloat(row.cells[5].textContent.replace(/[₱,]/g, '')),
+                dueDate: row.cells[7].textContent.trim()
+            };
+        });
+
+        const summaryPanel = document.querySelector('.card.bg-light');
+        summaryPanel.style.opacity = selectedBills.length ? '1' : '0.5';
+        processBtn.disabled = !selectedBills.length;
+
+        document.getElementById('selectedMonths').textContent = 
+            selectedBills.length ? selectedBills.map(b => b.month).join(', ') : 'None';
+
+        const totalAmount = selectedBills.reduce((sum, bill) => sum + bill.amount, 0);
+        const totalArrears = selectedBills.reduce((sum, bill) => sum + bill.arrears, 0);
+        const paymentDate = new Date(paymentDateInput.value);
+        const penaltyRate = parseFloat(document.getElementById('paymentData')?.dataset.penaltyRate || 0);
+        
+        let totalPenalty = 0;
+        selectedBills.forEach(bill => {
+            const dueDate = new Date(bill.dueDate);
+            if (paymentDate > dueDate) {
+                totalPenalty += bill.amount * penaltyRate;
+            }
+        });
+
+        document.getElementById('totalSelected').textContent = formatCurrency(totalAmount);
+        document.getElementById('arrearsCarried').textContent = formatCurrency(totalArrears);
+        document.getElementById('penaltyAmount').textContent = formatCurrency(totalPenalty);
+
+        const finalAmount = document.querySelector('input[name="payment_type"]:checked').value === 'partial'
+            ? Math.min(parseFloat(paymentAmountInput.value) || 0, totalAmount + totalArrears + totalPenalty)
+            : totalAmount + totalArrears + totalPenalty;
+
+        document.getElementById('finalAmount').textContent = formatCurrency(finalAmount);
+    }
+
+    function formatCurrency(amount) {
+        return '₱' + amount.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+    }
+
+    // Form submission
+    paymentForm?.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        if (!document.querySelectorAll('.bill-checkbox:checked').length) {
+            alert('Please select at least one bill to process.');
+            return;
+        }
+
+        processingModal.style.display = 'flex';
+        processBtn.disabled = true;
+
+        const formData = new FormData(this);
+        fetch(this.action, {
+            method: 'POST',
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': document.querySelector('input[name="_token"]').value
+            },
+            body: formData
+        }).then(async response => {
+            const text = await response.text();
+            let data = null;
+            try {
+                data = JSON.parse(text);
+            } catch (e) {
+                console.error('Failed to parse response:', e);
+            }
+            
+            processingModal.style.display = 'none';
+
+            if (response.ok && data?.success) {
+                alert(data.message || 'Payment processed successfully');
+                window.location.href = "{{ route('admin.payments.select_consumer') }}";
+            } else {
+                alert(data?.message || 'Payment failed. Please try again.');
+                processBtn.disabled = false;
+            }
+        }).catch(error => {
+            console.error('Payment error:', error);
+            processingModal.style.display = 'none';
+            alert('Payment failed: ' + (error?.message || 'Network or server error'));
+            processBtn.disabled = false;
+        });
+    });
+
+    // Initial summary update
+    updateSummary();
+});</script>
+@endsection
